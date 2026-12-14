@@ -424,6 +424,15 @@ trait Source: Send {
     }
     /// Motor speeds: low frequency (left), high frequency (right).
     fn rumble(&mut self, slot: usize, low: u16, high: u16);
+    /// macOS port: whether the host takes all four of a pad's motor levels
+    /// (`haptics`), the trigger motors among them
+    /// (`WINMAC_PAD_HAPTICS_PORT`, gameinput_mac.rs).
+    fn has_haptics(&mut self) -> bool {
+        false
+    }
+    /// macOS port: the motor levels the title set on a pad, as it gave them:
+    /// low and high frequency, left and right trigger.
+    fn haptics(&mut self, _levels: [f32; 4]) {}
 }
 
 /// The two fixed layouts. The editable PC layout runs through Play::apply.
@@ -551,7 +560,7 @@ fn kind(index: usize) -> u32 {
 }
 
 impl Device {
-    fn new(index: usize, one_pad: bool) -> Device {
+    fn new(index: usize, one_pad: bool, trigger_motors: bool) -> Device {
         let mut id = [0; 32];
         id[..6].copy_from_slice(b"winmac");
         id[31] = index as u8 + 1;
@@ -561,9 +570,11 @@ impl Device {
             root_id: id,
             supported_input: kind(index),
             // Low and high frequency.
-            // macOS port: the one pad's too (`WINMAC_ONE_PAD`).
+            // macOS port: the one pad's too (`WINMAC_ONE_PAD`), and the
+            // trigger motors where the host takes their levels
+            // (`WINMAC_PAD_HAPTICS_PORT`).
             rumble_motors: if index < PADS || one_pad && index == FALLBACK {
-                0x3
+                if trigger_motors { 0xF } else { 0x3 }
             } else {
                 0
             },
@@ -727,13 +738,15 @@ fn now() -> u64 {
 }
 
 impl Hub {
-    fn new(source: Box<dyn Source>, one_pad: bool) -> &'static Hub {
+    fn new(mut source: Box<dyn Source>, one_pad: bool) -> &'static Hub {
+        // macOS port: `WINMAC_PAD_HAPTICS_PORT`.
+        let trigger_motors = source.has_haptics();
         let hub = Box::into_raw(Box::new(Hub {
             object: Object {
                 vtable: &INPUT,
                 hub: std::ptr::null(),
             },
-            devices: std::array::from_fn(|index| Device::new(index, one_pad)),
+            devices: std::array::from_fn(|index| Device::new(index, one_pad, trigger_motors)),
             source: Mutex::new(source),
             one_pad,
             state: Mutex::new(State {
@@ -1492,6 +1505,8 @@ extern "system" fn device_status(this: *const Device) -> u32 {
 // drives them without a redistributable is Windows.Gaming.Input (WinRT
 // `Gamepad.Vibration`), which needs WinRT bindings this crate lacks outside
 // diagnostics builds; the title sends trigger levels in slot 0x50.
+// macOS port: a host that takes all four levels gets them as they are
+// (`WINMAC_PAD_HAPTICS_PORT`, gameinput_mac.rs).
 extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     // SAFETY: one of our devices.
     let device = unsafe { &*this };
@@ -1500,12 +1515,13 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     if device.index >= PADS && !one_pad {
         return;
     }
-    let [low, high, ..] = if params.is_null() {
+    let levels = if params.is_null() {
         [0.0; 4]
     } else {
         // SAFETY: checked non-null; four motor levels.
         unsafe { *params }
     };
+    let [low, high, ..] = levels;
     let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
     // The host pads the one pad takes in (asking the host again here would
     // move the pad watchdog's and watch's counts).
@@ -1515,6 +1531,9 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
         [false; PADS]
     };
     let mut source = lock(&device.hub().source);
+    // macOS port: once a call, whichever pad it names: the host's helper
+    // writes to every PlayStation 5 pad there is.
+    source.haptics(levels);
     if one_pad {
         for slot in (0..PADS).filter(|&slot| hosts[slot]) {
             source.rumble(slot, speed(low), speed(high));
@@ -1981,6 +2000,8 @@ mod host {
         watch: super::mac::Watch,
         /// macOS port: `WINMAC_PAD_REARM`.
         rearm: super::mac::PadRearm,
+        /// macOS port: `WINMAC_PAD_HAPTICS_PORT`.
+        haptics: super::mac::Haptics,
         /// Virtual-gamepad right stick and triggers from host mouse.
         mouse: MousePad,
         /// The scripted keys in the last `keys`.
@@ -2095,6 +2116,14 @@ mod host {
             };
             // SAFETY: a valid vibration; an empty slot just fails.
             unsafe { XInputSetState(slot as u32, &speeds) };
+        }
+
+        fn has_haptics(&mut self) -> bool {
+            self.haptics.on()
+        }
+
+        fn haptics(&mut self, levels: [f32; 4]) {
+            self.haptics.set(levels, now());
         }
     }
 
@@ -2225,6 +2254,8 @@ mod tests {
         keys: Vec<KeyState>,
         scripted: Vec<KeyState>,
         rumble: Vec<(usize, u16, u16)>,
+        has_haptics: bool,
+        haptics: Vec<[f32; 4]>,
     }
 
     struct Fake(Arc<Mutex<FakeHost>>);
@@ -2241,6 +2272,12 @@ mod tests {
         }
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {
             self.0.lock().unwrap().rumble.push((slot, low, high));
+        }
+        fn has_haptics(&mut self) -> bool {
+            self.0.lock().unwrap().has_haptics
+        }
+        fn haptics(&mut self, levels: [f32; 4]) {
+            self.0.lock().unwrap().haptics.push(levels);
         }
     }
 
@@ -2415,6 +2452,32 @@ mod tests {
         assert_eq!(log.lock().unwrap().len(), 1);
         set_rumble(device, &[1.0, 0.0, 0.0, 0.0]);
         assert_eq!(host.lock().unwrap().rumble.len(), 1);
+    }
+
+    /// `WINMAC_PAD_HAPTICS_PORT`: a host that takes all four motor levels
+    /// shows the title the trigger motors too, and gets each call's levels
+    /// as the title gave them, whichever pad the call names.
+    #[test]
+    fn a_host_with_haptics_has_trigger_motors_and_gets_all_four_levels() {
+        let host = Arc::new(Mutex::new(FakeHost {
+            has_haptics: true,
+            ..Default::default()
+        }));
+        let hub = Hub::new(Box::new(Fake(Arc::clone(&host))), true);
+        hub.poll();
+        assert_eq!(hub.devices[0].info.rumble_motors, 0xF);
+        assert_eq!(hub.devices[FALLBACK].info.rumble_motors, 0xF);
+        assert_eq!(hub.devices[KEYBOARD].info.rumble_motors, 0);
+        set_rumble(&hub.devices[FALLBACK], &[0.25, 0.5, 0.75, 1.0]);
+        set_rumble(&hub.devices[KEYBOARD], &[1.0; 4]);
+        set_rumble(&hub.devices[1], &[0.0, 0.0, 1.0, 0.0]);
+        set_rumble(&hub.devices[FALLBACK], std::ptr::null());
+        assert_eq!(
+            host.lock().unwrap().haptics,
+            [[0.25, 0.5, 0.75, 1.0], [0.0, 0.0, 1.0, 0.0], [0.0; 4]]
+        );
+        // The stand-in's own rumble went nowhere: no host pad was on.
+        assert_eq!(host.lock().unwrap().rumble, [(1, 0, 0)]);
     }
 
     /// Off (the default), the stand-in has no motors and its rumble goes

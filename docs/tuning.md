@@ -185,7 +185,8 @@ The run checks that each place holds those instructions and compares every byte 
 | `WINMAC_MOUSE_SENS`, `WINMAC_MOUSE_DEADZONE` | | Mouse look speed and dead zone |
 | `WINMAC_STEER_RAMP` | on | A / D steering ramps to full lock in about 110 ms; `0` is instant |
 | `WINMAC_STICK_DEADZONE` | `0.15` | A pad's stick dead zone |
-| `WINMAC_PAD_RUMBLE` | `0` | `1` turns pad rumble on |
+| `WINMAC_PAD_RUMBLE` | `0` | `1` turns pad rumble on (XInput's two motors) |
+| `WINMAC_PAD_HAPTICS` | `1` | A DualSense's vibration, in the grips and the triggers, through the pad helper beside Wine; `0` turns it off. `WINMAC_PAD_HAPTICS_PORT` (48631) is the loopback port the helper listens on ([macos.md](macos.md), "Game controllers") |
 
 Left click is the right trigger and right click the left trigger, each a full press.
 

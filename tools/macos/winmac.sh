@@ -152,6 +152,29 @@ if [ "${1:-}" = run ] && [ "${2:-}" = --execute ] && [ "${WINMAC_GPU:-}" = metal
         *) echo "Expected WINMAC_PREWARM=auto, 0, 1, only or recent" >&2; exit 2 ;;
     esac
 fi
+# PlayStation 5 pads: with WINMAC_PAD_HAPTICS=1 the title's vibration, its
+# trigger motors too, reaches them through a helper of ours beside Wine
+# (tools/macos/pad-haptics.swift; a build product of this checkout, as
+# dxc-d3dmetal above). It listens on WINMAC_PAD_HAPTICS_PORT on the loopback
+# address, where winmac.exe sends the title's motor levels, and ends with this
+# process, which Wine takes over below. A helper that does not build is
+# reported and the title starts without it.
+if [ "${1:-}" = run ] && [ "${WINMAC_PAD_HAPTICS:-0}" = 1 ]; then
+    pad_haptics="$ROOT/target/pad-haptics"
+    mkdir -p "$ROOT/target"
+    if [ ! -x "$pad_haptics" ] || [ tools/macos/pad-haptics.swift -nt "$pad_haptics" ]; then
+        if ! swiftc -swift-version 5 -O tools/macos/pad-haptics.swift -o "$pad_haptics.$$" ||
+            ! mv -f "$pad_haptics.$$" "$pad_haptics"; then
+            rm -f "$pad_haptics.$$"
+            pad_haptics=
+            echo "winmac.sh: the pad helper did not build; PlayStation 5 pads get no vibration from it" >&2
+        fi
+    fi
+    if [ -n "$pad_haptics" ]; then
+        export WINMAC_PAD_HAPTICS_PORT="${WINMAC_PAD_HAPTICS_PORT:-48631}"
+        "$pad_haptics" "$WINMAC_PAD_HAPTICS_PORT" "$$" < /dev/null &
+    fi
+fi
 set --  "$WINE" "$target_dir/$TARGET/release/winmac.exe" "$@"
 if [ "${WINMAC_METAL:-0}" = 1 ]; then
     cargo build --quiet --release -p winmac-metal-host --target x86_64-apple-darwin

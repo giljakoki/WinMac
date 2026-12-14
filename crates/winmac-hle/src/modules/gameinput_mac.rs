@@ -76,6 +76,17 @@
 //! Wine's hint (`SDL_hints.c:58`) and keeps a pad switched on afresh out of
 //! that mode (a pad already in it stays there until switched off).
 //!
+//! `WINMAC_PAD_HAPTICS_PORT=<port>`: the four motor levels the title sets on
+//! a pad (low and high frequency, left and right trigger) also go, a datagram
+//! a change, to that port on the loopback address. The Mac's pad helper
+//! listens there (`tools/macos/pad-haptics.swift`; `tools/macos/winmac.sh`
+//! starts it and sets the port with `WINMAC_PAD_HAPTICS=1`) and writes them
+//! to PlayStation 5 pads itself: XInput has no trigger motors, and SDL's
+//! driver for those pads no trigger rumble. With the port set our pads show
+//! the title all four motors. The helper is a process of its own, so the
+//! write that can block (`WINMAC_PAD_RUMBLE`) holds up nothing here; what
+//! goes to XInput stays as `WINMAC_PAD_RUMBLE` says.
+//!
 //! `WINMAC_ONE_PAD=1`: the title sees one pad that
 //! is always there, the keyboard's stand-in, fed by the keyboard, the scripted
 //! keys and every host pad: the buttons of all, and of each stick axis and
@@ -680,6 +691,89 @@ impl Rearm {
 #[cfg(any(windows, test))]
 fn rumble_off(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "0" | "off"))
+}
+
+/// The title's four motor levels as the Mac's pad helper takes them
+/// (`tools/macos/pad-haptics.swift`): `WMH1`, then low and high frequency and
+/// left and right trigger, a byte each (0 to 255).
+#[cfg(any(windows, test))]
+fn haptics_datagram(levels: [f32; 4]) -> [u8; 8] {
+    // A level that is no number is 0.
+    let [low, high, left, right] = levels.map(|level| (level.clamp(0.0, 1.0) * 255.0).round() as u8);
+    [b'W', b'M', b'H', b'1', low, high, left, right]
+}
+
+/// Levels that have not changed are sent again this long (µs) after the last
+/// datagram, when the title sets them again: a helper that missed one (it
+/// was not up yet) still learns where the motors are.
+#[cfg(any(windows, test))]
+const HAPTICS_AGAIN: u64 = 500_000;
+
+/// `WINMAC_PAD_HAPTICS_PORT`: the title's motor levels for the Mac's pad
+/// helper; see the module notes.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+pub(super) struct Haptics {
+    /// The socket to the helper, once asked for: none without the port.
+    socket: Option<Option<std::net::UdpSocket>>,
+    /// The datagram sent last, and when (µs).
+    sent: Option<([u8; 8], u64)>,
+}
+
+#[cfg(any(windows, test))]
+impl Haptics {
+    fn socket(&mut self) -> Option<&std::net::UdpSocket> {
+        self.socket
+            .get_or_insert_with(|| haptics_socket(std::env::var("WINMAC_PAD_HAPTICS_PORT").ok().as_deref()))
+            .as_ref()
+    }
+
+    /// Whether the levels go anywhere.
+    pub(super) fn on(&mut self) -> bool {
+        self.socket().is_some()
+    }
+
+    /// The title set a pad's motors.
+    pub(super) fn set(&mut self, levels: [f32; 4], now: u64) {
+        let datagram = haptics_datagram(levels);
+        if self.sent.is_some_and(|(last, at)| last == datagram && now.saturating_sub(at) < HAPTICS_AGAIN) {
+            return;
+        }
+        let Some(socket) = self.socket() else { return };
+        // A helper that is gone refuses the datagram, and the title goes on
+        // without it: the next one is tried all the same.
+        let _ = socket.send(&datagram);
+        self.sent = Some((datagram, now));
+    }
+}
+
+/// A socket that sends to `port` (`WINMAC_PAD_HAPTICS_PORT`'s value) on the
+/// loopback address and never waits; none without a port.
+#[cfg(any(windows, test))]
+fn haptics_socket(port: Option<&str>) -> Option<std::net::UdpSocket> {
+    use std::net::{Ipv4Addr, UdpSocket};
+    let value = port.map(str::trim).filter(|p| !p.is_empty())?;
+    let Some(port) = value.parse::<u16>().ok().filter(|&p| p != 0) else {
+        tracing::warn!(value, "WINMAC_PAD_HAPTICS_PORT is not a port; the title's motor levels go to XInput alone");
+        return None;
+    };
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|socket| {
+        socket.connect((Ipv4Addr::LOCALHOST, port))?;
+        socket.set_nonblocking(true)?;
+        Ok(socket)
+    });
+    match socket {
+        Ok(socket) => {
+            tracing::info!(
+                "pad haptics: the title's four motor levels go to the pad helper on 127.0.0.1:{port} (WINMAC_PAD_HAPTICS_PORT)"
+            );
+            Some(socket)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "pad haptics: no socket to the pad helper; the title's motor levels go to XInput alone");
+            None
+        }
+    }
 }
 
 /// Whether the title's rumble is dropped (`WINMAC_PAD_RUMBLE=0`); see the
@@ -1548,6 +1642,48 @@ mod tests {
     fn rumble_is_dropped_only_when_asked() {
         assert!(rumble_off(Some("0")) && rumble_off(Some(" off ")));
         assert!(!rumble_off(None) && !rumble_off(Some("1")) && !rumble_off(Some("")));
+    }
+
+    #[test]
+    fn the_title_s_motor_levels_reach_the_pad_helper() {
+        use std::net::{Ipv4Addr, UdpSocket};
+        let helper = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        helper.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        let port = helper.local_addr().unwrap().port().to_string();
+        let mut haptics = Haptics {
+            socket: Some(haptics_socket(Some(&port))),
+            sent: None,
+        };
+        assert!(haptics.on());
+        let next = || {
+            let mut datagram = [0; 16];
+            let size = helper.recv(&mut datagram).unwrap();
+            datagram[..size].to_vec()
+        };
+        // Low, high, left trigger, right trigger; a level over 1 is 1.
+        haptics.set([1.0, 0.5, 0.0, 2.0], 0);
+        assert_eq!(next(), [b'W', b'M', b'H', b'1', 255, 128, 0, 255]);
+        // The same levels again soon: nothing. Other levels: at once; a
+        // level under 0 and one that is no number are 0.
+        haptics.set([1.0, 0.5, 0.0, 2.0], HAPTICS_AGAIN - 1);
+        haptics.set([0.0, 0.0, f32::NAN, -1.0], HAPTICS_AGAIN - 1);
+        assert_eq!(next(), b"WMH1\0\0\0\0");
+        // The same levels long after: once more.
+        haptics.set([0.0; 4], 2 * HAPTICS_AGAIN);
+        haptics.set([0.0, 0.0, 0.1, 0.0], 2 * HAPTICS_AGAIN);
+        assert_eq!(next(), b"WMH1\0\0\0\0");
+        assert_eq!(next(), [b'W', b'M', b'H', b'1', 0, 0, 26, 0]);
+        // No port, no socket, and levels go nowhere.
+        for port in [None, Some(""), Some(" "), Some("0"), Some("pad"), Some("70000")] {
+            assert!(haptics_socket(port).is_none(), "{port:?}");
+        }
+        let mut off = Haptics {
+            socket: Some(None),
+            sent: None,
+        };
+        assert!(!off.on());
+        off.set([1.0; 4], 0);
+        assert_eq!(off.sent, None);
     }
 
     #[test]
