@@ -181,6 +181,8 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
             | "tools/macos/launcher/Info.plist"
     ) || (path.starts_with("tools/macos/launcher/") && ext.as_deref() == Some("swift"));
     let allowed = path == "tools/macos/prewarm-window.swift"
+        // The pad helper beside Wine (WINMAC_PAD_HAPTICS), built by tools/macos/winmac.sh.
+        || path == "tools/macos/pad-haptics.swift"
         || readme_art
         || launcher_source
         || metal_source

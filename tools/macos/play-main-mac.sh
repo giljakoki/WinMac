@@ -90,6 +90,11 @@ d WINMAC_PAD_REARM 1;            d WINMAC_PAD_RUMBLE 0
 # first screen for the pad that was gone, and the Enter presses reached nothing. WINMAC_ONE_PAD=0 gives each host pad
 # a slot of its own back.
 d WINMAC_ONE_PAD 1
+# PlayStation 5 pads (DualSense): the title's vibration, in the grips and in the triggers, through the pad helper
+# beside Wine (tools/macos/pad-haptics.swift). The title's trigger motors become the pad's trigger vibration. It is
+# apart from WINMAC_PAD_RUMBLE, XInput's rumble, which stays off: the helper writes to the pad from a process of its
+# own, so a write that blocks stops no input. WINMAC_PAD_HAPTICS=0 turns it off.
+d WINMAC_PAD_HAPTICS 1
 d WINMAC_SLOT_STEPS batch;       d WINMAC_QUAD_SWAP 1
 d WINMAC_VETTED_PAGES 1;         d WINMAC_WATCH_RUNS 1
 # A lighter world: half the title's crowd and traffic densities, and the distance its world's detail is drawn to at

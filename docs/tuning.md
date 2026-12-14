@@ -186,7 +186,8 @@ The run checks that each place holds those instructions and compares every byte 
 | `WINMAC_STEER_RAMP` | on | A / D steering ramps to full lock in about 110 ms; `0` is instant |
 | `WINMAC_STICK_DEADZONE` | `0.15` | A pad's stick dead zone |
 | `WINMAC_ONE_PAD` | `1` | The title sees one pad, fed by the keyboard and every controller; `0` gives each controller a slot of its own, and the keyboard then drives a pad only while no controller is connected |
-| `WINMAC_PAD_RUMBLE` | `0` | `1` turns pad rumble on |
+| `WINMAC_PAD_RUMBLE` | `0` | `1` turns pad rumble on (XInput's two motors) |
+| `WINMAC_PAD_HAPTICS` | `1` | A DualSense's vibration, in the grips and the triggers, through the pad helper beside Wine; `0` turns it off. `WINMAC_PAD_HAPTICS_PORT` (48631) is the loopback port the helper listens on ([macos.md](macos.md), "Game controllers") |
 | `WINMAC_PAD_SONY` | on | `0` skips the Wine setting that makes a DualShock 4 or DualSense visible to the title ([macos.md](macos.md), "Game controllers") |
 
 Left click is the right trigger and right click the left trigger, each a full press.
