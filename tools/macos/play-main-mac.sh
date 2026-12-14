@@ -84,6 +84,12 @@ d WINMAC_KEYMAP pc
 d WINMAC_INPUT_WATCH 1;           d WINMAC_STICK_DEADZONE 0.15
 d WINMAC_TIME_STEP_MAX 0.25;     d WINMAC_DESCRIPTOR_AS_DATA 1
 d WINMAC_PAD_REARM 1;            d WINMAC_PAD_RUMBLE 0
+# One pad for the title, always there: the keyboard's stand-in, fed by the keyboard, the Enter presses below and every
+# host pad. The title keeps to the pad it started with, and a host pad's first report can come after the title has
+# listed its devices (a DualSense at rest on the cable: 0.37 s after): the stand-in then went, the title waited on its
+# first screen for the pad that was gone, and the Enter presses reached nothing. WINMAC_ONE_PAD=0 gives each host pad
+# a slot of its own back.
+d WINMAC_ONE_PAD 1
 d WINMAC_SLOT_STEPS batch;       d WINMAC_QUAD_SWAP 1
 d WINMAC_VETTED_PAGES 1;         d WINMAC_WATCH_RUNS 1
 # A lighter world: half the title's crowd and traffic densities, and the distance its world's detail is drawn to at

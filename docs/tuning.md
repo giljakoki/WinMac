@@ -185,6 +185,7 @@ The run checks that each place holds those instructions and compares every byte 
 | `WINMAC_MOUSE_SENS`, `WINMAC_MOUSE_DEADZONE` | | Mouse look speed and dead zone |
 | `WINMAC_STEER_RAMP` | on | A / D steering ramps to full lock in about 110 ms; `0` is instant |
 | `WINMAC_STICK_DEADZONE` | `0.15` | A pad's stick dead zone |
+| `WINMAC_ONE_PAD` | `1` | The title sees one pad, fed by the keyboard and every controller; `0` gives each controller a slot of its own, and the keyboard then drives a pad only while no controller is connected |
 | `WINMAC_PAD_RUMBLE` | `0` | `1` turns pad rumble on |
 | `WINMAC_PAD_SONY` | on | `0` skips the Wine setting that makes a DualShock 4 or DualSense visible to the title ([macos.md](macos.md), "Game controllers") |
 
