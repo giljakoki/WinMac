@@ -92,6 +92,14 @@ export WINEDEBUG="${WINEDEBUG:--all}"
 export WINEDLLOVERRIDES="mscoree,mshtml=;winedbg.exe=d;d3d12,d3d12core,dxgi=b${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
 # Rosetta tells the game about AVX and AVX2, which it may check for.
 export ROSETTA_ADVERTISE_AVX=1
+# PlayStation pads: once a prefix, Wine's HID bus is told to leave Sony devices
+# to SDL, or XInput sees no DualShock 4 or DualSense (tools/macos/pad-sony.sh;
+# WINMAC_PAD_SONY=0 turns it off). It comes before anything else runs in the
+# prefix, since the bus reads the setting when it starts. A failure is
+# reported and the title starts all the same.
+if [ "${1:-}" = run ]; then
+    sh tools/macos/pad-sony.sh "$WINE" || true
+fi
 # WINMAC_METAL=1: the native Metal bridge (docs/metal/). Builds the Mac-side
 # dylib and injects it into Wine's process; winmac.exe connects to it through
 # the file WINMAC_METAL_BOX names.

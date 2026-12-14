@@ -123,16 +123,18 @@ Wine's HID bus delegates gamepads to SDL; building it with `--without-sdl` can l
 
 Tested: a wired Xbox 360 adapter (045e:028e) on an M1 Max (buttons, D-pad diagonals, sticks, triggers, rumble and menu input) and a wireless Xbox controller. The launcher sets `WINMAC_PAD_RUMBLE=0`; `WINMAC_PAD_RUMBLE=1` turns rumble on. An Xbox One S or Elite 2 controller that connects over Bluetooth LE but gives the title no input may need the optional `WINMAC_WINE_XBOX_BLE=1` build (see the switch reference).
 
-PlayStation pads (Sony, vendor 054C) need one registry value in the title's Wine prefix as well. For a DualShock 4 or DualSense, Wine's HID bus prefers the raw HID device over SDL's (`is_dualshock4_gamepad` and `is_dualsense_gamepad` in `dlls/winebus.sys`), and the raw device is not a gamepad to XInput, so the pad stays invisible even with SDL. Tell the bus to leave the pad to SDL, with the title not running:
+PlayStation pads (Sony, vendor 054C) need one registry value in the title's Wine prefix as well, and `tools/macos/winmac.sh` writes it before the title starts (`tools/macos/pad-sony.sh`, once a prefix). For a DualShock 4 or DualSense, Wine's HID bus prefers the raw HID device over SDL's (`is_dualshock4_gamepad` and `is_dualsense_gamepad` in `dlls/winebus.sys`), and the raw device is not a gamepad to XInput, so the pad stays invisible even with SDL, on the cable and over Bluetooth alike. The value tells the bus to leave Sony devices to SDL: the DWORD `Hidraw` = 0 in the key `HKLM\System\CurrentControlSet\Services\winebus\Devices\054C` (every Sony device; devices of other vendors keep their raw HID path). The bus reads it when it starts, so the script waits for the Wine server its own write started; with a title already open in the prefix, the pad shows at the title's next start. The file `.winmac-pad-sony` in the prefix says the value was written.
+
+`WINMAC_PAD_SONY=0` leaves the prefix alone. To undo the value, set that switch, remove the prefix's `.winmac-pad-sony` and, with the title not running:
 
 ```sh
-WINEPREFIX=<the title's prefix> target/wine-cx/bin/wine reg add \
-  "HKLM\System\CurrentControlSet\Services\winebus" /v DisableHidraw /t REG_DWORD /d 1 /f
+WINEPREFIX=<the title's prefix> target/wine-cx/bin/wine reg delete \
+  "HKLM\System\CurrentControlSet\Services\winebus\Devices\054C" /f
 ```
 
-`tools/macos/winmac.sh` uses `target/wineprefix-play` unless `WINEPREFIX` is set. `DisableHidraw` turns the raw HID bus off for every device. The narrower choice, not tested, is the DWORD value `Hidraw` = 0 in the key `HKLM\System\CurrentControlSet\Services\winebus\Devices\054C/09CC` (one pad model; `Devices\054C` covers every Sony device). Undo with `wine reg delete "HKLM\System\CurrentControlSet\Services\winebus" /v DisableHidraw /f`.
+`tools/macos/winmac.sh` uses `target/wineprefix-play` unless `WINEPREFIX` is set. For another prefix, run `WINEPREFIX=<prefix> tools/macos/pad-sony.sh target/wine-cx/bin/wine` yourself. The wider value `DisableHidraw` = 1 in `HKLM\System\CurrentControlSet\Services\winebus` turns the raw HID bus off for every device and makes a PlayStation pad visible as well.
 
-With `DisableHidraw` = 1 and SDL2 2.32.10 in Wine's HID bus, a DualShock 4 (054C:09CC) shows `creating non-hidraw device 054c:09cc` in a `WINEDEBUG=+hid` trace, is connected in XInput slot 0 on the USB cable, and moves the player character and the camera in play over Bluetooth. A DualSense (054C:0CE6) works the same way on an M4 Max. Rumble on PlayStation pads is not tested.
+Measured on a DualSense (054C:0CE6) on the USB cable, SDL2 2.32.10 in Wine's HID bus, macOS 27: before the value, `XInputGetState` finds no pad in slots 0 to 3 for 8 s; after `pad-sony.sh` (5 s, once), slot 0 is connected and a `WINEDEBUG=+hid` trace shows `054c/ffffffff: disabling hidraw`, `creating non-hidraw device 054c:0ce6` and `ignoring hidraw device 054c:0ce6`. Not measured here: a DualSense over Bluetooth, and play in the title. With `DisableHidraw` = 1 a DualShock 4 (054C:09CC) was connected in XInput slot 0 on the USB cable and moved the player character and the camera in play over Bluetooth, and a DualSense worked the same way on an M4 Max. Rumble on PlayStation pads is not tested. Script checks (no pad or Wine needed): `sh tools/macos/tests/pad-sony.sh`.
 
 The build stamp includes SDL2, so setup upgrades existing installs once. Wine's configure must find SDL2 or the build stops. The shared library is installed with `install` rather than overwritten in place, so Rosetta does not keep an old cached code signature.
 
